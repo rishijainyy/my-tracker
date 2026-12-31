@@ -21,7 +21,7 @@ section{margin-left:220px;padding:28px;max-width:1500px}main>.start{max-width:46
 .chart{display:flex;align-items:flex-end;gap:8px;height:200px}.chart div{flex:1;background:var(--g);border-radius:5px 5px 0 0}.months{display:flex;gap:8px;font-size:11px;color:var(--m)}.months span{flex:1;text-align:center}
 .tools{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}.s{overflow-x:auto}
 table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}th{color:var(--m);font-weight:600;font-size:12px}td,th{padding:10px;border-bottom:1px solid var(--l);text-align:right;white-space:nowrap}td:first-child,th:first-child,.tl{text-align:left}tbody tr:hover{background:var(--s)}
-td button[data-pick],th button[data-pick]{border:0;background:none;padding:0;color:inherit;font-weight:inherit;text-decoration:underline dotted}.form{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:4px 16px}
+td button[data-pick],th button[data-pick]{border:0;background:none;padding:0;color:inherit;font-weight:inherit;text-decoration:underline dotted}dialog{background:var(--c);color:var(--i);border:1px solid var(--l);border-radius:12px;padding:22px}dialog::backdrop{background:#0008}.form{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:4px 16px}
 @media(max-width:800px){aside{top:auto;width:auto;right:0;flex-direction:row;padding:6px}aside b{display:none}aside button{flex:1;text-align:center;padding:10px 2px}section{margin:0;padding:14px 12px 80px}}
 </style></style><main id="app"></main><script>
 "use strict";
@@ -209,7 +209,34 @@ const e=add(wb,tags(wb,'sheets')[0],'sheet',{name:'App Interest',sheetId:99});e.
 set('xl/workbook.xml',ser(wb));set('xl/_rels/workbook.xml.rels',ser(rel));set('[Content_Types].xml',ser(ct))}
 download(await zip(files),`Investments_${now.toLocaleDateString('en-CA')}.xlsx`);dirty=false;render()}
 async function usePass(pw){SALT=crypto.getRandomValues(new Uint8Array(16));K=await key(pw,SALT);await persist()}
-async function load(buf){const list=await readXlsx(buf);D=list;SRC=buf}
+function cfb(buf){const v=new DataView(buf),u=new Uint8Array(buf),u32=o=>v.getUint32(o,true),ss=1<<v.getUint16(30,true),at=n=>u.subarray((n+1)*ss,(n+2)*ss);
+const fatSecs=[];for(let i=0;i<109;i++){const n=u32(76+i*4);if(n<0xfffffffa)fatSecs.push(n)}
+for(let d=u32(68),k=u32(72);k-->0&&d<0xfffffffa;d=u32((d+1)*ss+ss-4))for(let i=0;i<ss/4-1;i++){const n=u32((d+1)*ss+i*4);if(n<0xfffffffa)fatSecs.push(n)}
+const table=secs=>secs.flatMap(n=>[...Array(ss/4)].map((_,i)=>u32((n+1)*ss+i*4))),fat=table(fatSecs);
+const join=a=>{const r=new Uint8Array(a.reduce((t,x)=>t+x.length,0));let o=0;for(const x of a){r.set(x,o);o+=x.length}return r};
+const chain=(start,tab,get)=>{const a=[];for(let n=start;n<0xfffffffa&&a.length<=tab.length;n=tab[n])a.push(get(n));return a};
+const dir=join(chain(u32(48),fat,at)),dv=new DataView(dir.buffer),entries={};
+for(let o=0;o+128<=dir.length;o+=128){const len=dv.getUint16(o+64,true);if(len)entries[new TextDecoder('utf-16le').decode(dir.subarray(o,o+len-2))]={start:dv.getUint32(o+116,true),size:dv.getUint32(o+120,true)}}
+const root=entries['Root Entry'],mini=join(chain(root.start,fat,at)),miniFat=table(chain(u32(60),fat,n=>n));
+return name=>{const e=entries[name];if(!e)throw Error('This is not a password-protected .xlsx file.');return join(e.size<u32(56)?chain(e.start,miniFat,n=>mini.subarray(n*64,n*64+64)):chain(e.start,fat,at)).slice(0,e.size)}}
+const cat2=(a,b)=>{const r=new Uint8Array(a.length+b.length);r.set(a);r.set(b,a.length);return r};
+const le32=n=>{const b=new Uint8Array(4);new DataView(b.buffer).setUint32(0,n,true);return b};
+async function aesRaw(keyBytes,iv,data){const k=await crypto.subtle.importKey('raw',keyBytes,'AES-CBC',false,['encrypt','decrypt']),pad=await crypto.subtle.encrypt({name:'AES-CBC',iv:data.slice(-16)},k,new Uint8Array(0));
+return new Uint8Array(await crypto.subtle.decrypt({name:'AES-CBC',iv},k,cat2(data,new Uint8Array(pad))))}
+async function unlockXlsx(buf,password){const stream=cfb(buf),info=stream('EncryptionInfo');if(info[0]!==4||info[2]!==4)throw Error('This protection type is not supported. Re-save the file in a current version of Excel.');
+const xml=new DOMParser().parseFromString(new TextDecoder().decode(info.slice(8)),'application/xml'),kd=tags(xml,'keyData')[0],ek=tags(xml,'encryptedKey')[0],attr=(e,n)=>e.getAttribute(n);
+const alg={SHA1:'SHA-1',SHA256:'SHA-256',SHA384:'SHA-384',SHA512:'SHA-512'}[attr(ek,'hashAlgorithm')],hash=async d=>new Uint8Array(await crypto.subtle.digest(alg,d)),salt=un(attr(ek,'saltValue')),bytes=attr(ek,'keyBits')/8;
+let h=await hash(cat2(salt,new Uint8Array([...password].flatMap((_,i)=>[password.charCodeAt(i)&255,password.charCodeAt(i)>>8]))));
+for(let i=0,n=+attr(ek,'spinCount');i<n;i++)h=await hash(cat2(le32(i),h));
+const open=async(block,name)=>aesRaw((await hash(cat2(h,new Uint8Array(block)))).slice(0,bytes),salt,un(attr(ek,name)));
+const input=await open([0xfe,0xa7,0xd2,0x76,0x3b,0x4b,0x9e,0x79],'encryptedVerifierHashInput'),want=await open([0xd7,0xaa,0x0f,0x6d,0x30,0x61,0x34,0x4e],'encryptedVerifierHashValue'),got=await hash(input.slice(0,salt.length));
+if(!got.every((b,i)=>b===want[i]))throw Error('Wrong Excel password.');
+const secret=(await open([0x14,0x6e,0x0b,0xe7,0xab,0xac,0xd0,0xd6],'encryptedKeyValue')).slice(0,bytes),pack=stream('EncryptedPackage'),size=new DataView(pack.buffer).getUint32(0,true),ds=un(attr(kd,'saltValue')),out=new Uint8Array(pack.length-8);
+for(let i=0,o=8;o<pack.length;i++,o+=4096){const part=pack.slice(o,o+4096);out.set(await aesRaw(secret,(await hash(cat2(ds,le32(i)))).slice(0,16),part),o-8)}
+return out.buffer.slice(0,size)}
+function askPassword(){return new Promise(done=>{const d=document.createElement('dialog');d.innerHTML='<h2>This Excel file is password protected</h2><p><input type="password" placeholder="Excel password" autocomplete="off"></p><p><button class="on">Open</button> <button>Cancel</button></p>';
+document.body.appendChild(d);const i=d.querySelector('input'),end=v=>{d.remove();done(v)},[ok,no]=d.querySelectorAll('button');ok.onclick=e=>{e.stopPropagation();end(i.value)};no.onclick=e=>{e.stopPropagation();end(null)};i.onkeydown=e=>{if(e.key==='Enter')end(i.value)};d.oncancel=()=>end(null);d.showModal()})}
+async function load(buf){if(new DataView(buf).getUint32(0)===0xd0cf11e0){const pw=await askPassword();if(pw===null)throw Error('Import cancelled.');buf=await unlockXlsx(buf,pw)}const list=await readXlsx(buf);D=list;SRC=buf}
 function render(){const views={Home:home,Holdings:holdings,Interest:interest,Vault:vault};if(!views[view])view='Home';
 $('app').innerHTML=`<aside><b>Family Investments</b>${Object.keys(views).map(v=>`<button data-v="${v}" class="${v===view?'sel':''}">${v==='Home'?'Dashboard':v}</button>`).join('')}<button data-lock>Lock</button></aside><section>${views[view]()}</section>`;
 if($('who')){$('who').onchange=e=>{who=e.target.value;$('list').innerHTML=cards()};$('q').oninput=e=>{q=e.target.value.toLowerCase();$('list').innerHTML=cards()}}

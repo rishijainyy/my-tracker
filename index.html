@@ -1,0 +1,139 @@
+<!doctype html><html lang="en"><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';script-src 'unsafe-inline' 'self';style-src 'unsafe-inline';img-src 'self' data:;manifest-src 'self';worker-src 'self';connect-src 'none';form-action 'none';base-uri 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1"><link rel="manifest" href="manifest.json"><title>Family Investments</title>
+<style>
+:root{--bg:#eef2ef;--c:#fff;--i:#14302b;--m:#5b716b;--l:#cbd9d2;--b:#0f5c4d;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1c19;--c:#172824;--i:#e3efea;--m:#94ada5;--l:#2d463f;--b:#5fc0a8}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--i);font:15px/1.45 system-ui}main{max-width:760px;margin:auto;padding:14px}
+h1,h2{font-family:Georgia,serif;margin:16px 0 8px}h1{font-size:22px}h2{font-size:17px}
+button,input,select{font:inherit;color:var(--i);background:var(--c);border:1px solid var(--l);border-radius:6px;padding:9px;max-width:100%}
+.on{background:var(--b);color:var(--bg)}nav{display:flex;gap:6px;flex-wrap:wrap}
+.k{display:grid;grid-template-columns:1fr 1fr;gap:8px}.k div,details{background:var(--c);border:1px solid var(--l);border-radius:8px;padding:10px;margin:6px 0}.k b{display:block;font-size:19px;font-family:Georgia}
+small{color:var(--m)}.r{display:flex;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid var(--l)}
+.t{height:6px;background:var(--b);border-radius:3px}.s{overflow-x:auto}table{border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}td,th{padding:6px 8px;border-bottom:1px solid var(--l);text-align:right;white-space:nowrap}td:first-child,th:first-child{text-align:left;position:sticky;left:0;background:var(--bg)}
+.pie{width:170px;height:170px;border-radius:50%;margin:8px auto}
+</style><main id="app"></main><script>
+"use strict";
+const $=i=>document.getElementById(i),KEY='fi.enc';
+let SRC,META,K,SALT,dirty=false,D=[],view='Dashboard',fy,mode='Earned',who='',q='';
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const rs=n=>'₹'+Math.round(n||0).toLocaleString('en-IN');
+const num=v=>+String(v??'').replace(/[₹,%\s]/g,'')||0;
+async function unzip(buf){const v=new DataView(buf),u=new Uint8Array(buf),f={};let e=buf.byteLength-22;while(e>=0&&v.getUint32(e,true)!==0x06054b50)e--;if(e<0)throw Error('Not an .xlsx file, or it is password protected.');
+let p=v.getUint32(e+16,true);for(let n=v.getUint16(e+10,true);n--;){const m=v.getUint16(p+10,true),cs=v.getUint32(p+20,true),nl=v.getUint16(p+28,true),lo=v.getUint32(p+42,true),name=new TextDecoder().decode(u.subarray(p+46,p+46+nl));
+const s=lo+30+v.getUint16(lo+26,true)+v.getUint16(lo+28,true);f[name]={m,d:u.subarray(s,s+cs),crc:v.getUint32(p+16,true),us:v.getUint32(p+24,true)};p+=46+nl+v.getUint16(p+30,true)+v.getUint16(p+32,true)}
+const get=async n=>{const x=f[n];if(!x)return null;const t=x.m?await new Response(new Blob([x.d]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text():new TextDecoder().decode(x.d);return new DOMParser().parseFromString(t,'application/xml')};get.files=f;return get}
+const tags=(n,t)=>[...n.getElementsByTagNameNS('*',t)];
+async function readXlsx(buf){const get=await unzip(buf),wb=await get('xl/workbook.xml'),rel=await get('xl/_rels/workbook.xml.rels');
+const sh=tags(wb,'sheet').find(s=>s.getAttribute('name')==='Investments');if(!sh)throw Error('No sheet named Investments.');
+const id=sh.getAttribute('r:id');let path=tags(rel,'Relationship').find(r=>r.getAttribute('Id')===id).getAttribute('Target').replace(/^\//,'');if(!path.startsWith('xl/'))path='xl/'+path;
+const ss=await get('xl/sharedStrings.xml'),strs=ss?tags(ss,'si').map(s=>tags(s,'t').map(t=>t.textContent).join('')):[];
+const rows=tags(await get(path),'row').map(r=>{const o={};tags(r,'c').forEach(c=>{const col=c.getAttribute('r').replace(/\d/g,''),t=c.getAttribute('t'),val=tags(c,'v')[0]?.textContent;o[col]=t==='s'?strs[val]:t==='inlineStr'?c.textContent:val});o._n=+r.getAttribute('r');return o});
+const h=rows.findIndex(r=>r.A==='Member');if(h<0)throw Error('Header row starting with Member not found.');
+const col=n=>Object.keys(rows[h]).find(k=>String(rows[h][k]).startsWith(n));
+const map={member:'Member',type:'Type',inst:'Institution',acct:'Account',start:'Start Date',inv:'Amount Invested',rate:'Interest Rate',mdate:'Maturity Date',mamt:'Maturity Amount',cur:'Current Value',nom:'Nominee 1',s1:'Share',pay:'Interest Payout'};
+const date=v=>{if(!v)return null;if(!isNaN(v)){const d=new Date(Date.UTC(1899,11,30)+v*864e5);return new Date(d.getUTCFullYear(),d.getUTCMonth(),d.getUTCDate())}const m=String(v).match(/^(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})$/);return m?new Date(m[3],m[2]-1,m[1]):null};
+const head=rows[h],letters=Object.keys(head).filter(k=>k!=='_n'),end=letters.indexOf(col('Remarks'));
+const cols=letters.filter((k,i)=>i<=end||String(head[k]).startsWith('Interest Payout'));
+META={path,hdr:head._n,cols:cols.map(c=>({c,name:String(head[c]),kind:/Date$/.test(head[c])?'date':head[c]==='Interest Rate'||head[c]==='Share'?'pct':/Amount|Value|Units/.test(head[c])?'num':'text'})),types:[],members:[]};
+const lists=tags(wb,'sheet').find(s=>s.getAttribute('name')==='Lists');
+if(lists){let t=tags(rel,'Relationship').find(r=>r.getAttribute('Id')===lists.getAttribute('r:id')).getAttribute('Target').replace(/^\//,'');if(!t.startsWith('xl/'))t='xl/'+t;const own=!letters.length||true;
+const cells=tags(await get(t),'c').map(c=>{const ty=c.getAttribute('t'),v=tags(c,'v')[0]?.textContent;return{col:c.getAttribute('r').replace(/\d/g,''),v:ty==='s'?strs[v]:ty==='inlineStr'?c.textContent:v}}).filter(c=>c.v);
+const tc=cells.some(c=>c.col==='B'&&c.v==='PPF')?'B':'A';META.types=cells.filter(c=>c.col===tc&&c.v!=='Investment Types').map(c=>c.v)}
+return rows.slice(h+1).filter(r=>cols.some(c=>r[c]!==undefined&&r[c]!=='')).map(r=>{const o={n:r._n,raw:{}};cols.forEach(c=>o.raw[c]=r[c]??'');for(const k in map)o[k]=r[col(map[k])]??'';o.start=date(o.start);o.mdate=date(o.mdate);['inv','cur','mamt'].forEach(k=>o[k]=num(o[k]));o.rate=num(o.rate);if(o.rate>1)o.rate/=100;return o})}
+const BAL=/^(PPF|EPF|VPF|Sukanya|Savings Account|Post Office Savings|Recurring|Post Office RD)/i;
+const MKT=/Mutual|ELSS|ETF|Stock|Physical Gold|Silver|NPS|Atal|ULIP|Insurance|REIT|InvIT|Crypto|Real Estate|Chit/i;
+const COMP={'Fixed Deposit':4,'Tax Saver FD':4,'Company FD':4,'NSC':1,'KVP':1,'Mahila Samman':4,'7.75% GOI Bond 2018':2,'Cumulative Bond':1};
+const FREQ={'Monthly':1,'Quarterly':3,'Half-yearly':6,'Yearly':12};
+const payOf=x=>x.pay||({'SCSS':'Quarterly','Post Office MIS':'Monthly','PMVVY (LIC)':'Yearly','Post Office TD':'Yearly','RBI Floating Rate Bond':'Half-yearly','7.75% GOI Bond 2018':'Half-yearly','Sovereign Gold Bond':'Half-yearly','Government Security':'Half-yearly','State Development Loan':'Half-yearly','Tax-Free Bond':'Yearly','54EC Capital Gains Bond':'Yearly'}[x.type]||'At maturity');
+function earned(x,a,b){if(!x.rate||MKT.test(x.type))return 0;const lo=x.start&&x.start>a?x.start:a,hi=x.mdate&&x.mdate<b?x.mdate:b;if(hi<=lo)return 0;const yrs=(hi-lo)/31536e6;
+if(BAL.test(x.type))return x.cur*x.rate*yrs;if(!x.start||!x.inv)return 0;const n=payOf(x)==='At maturity'&&COMP[x.type];
+if(!n)return x.inv*x.rate*yrs;const f=d=>Math.pow(1+x.rate/n,n*(d-x.start)/31536e6);return x.inv*(f(hi)-f(lo))}
+function received(x,a,b){if(!x.rate||MKT.test(x.type)||BAL.test(x.type)||!x.start)return 0;const p=FREQ[payOf(x)];
+if(!p)return x.mdate&&x.mdate>=a&&x.mdate<b?earned(x,x.start,x.mdate):0;
+const m=a.getMonth(),fixed={'SCSS':0,'RBI Floating Rate Bond':0,'7.75% GOI Bond 2018':1}[x.type];
+const due=fixed!==undefined?(m-fixed+12)%p===0:(m-x.start.getMonth()+12)%p===0;
+return due&&x.start<a&&(!x.mdate||a<=x.mdate)?x.inv*x.rate*p/12:0}
+const months=y=>[...Array(12)].map((_,i)=>[new Date(y,3+i,1),new Date(y,4+i,1)]);
+const calc=(x,a,b)=>mode==='Earned'?earned(x,a,b):received(x,a,b);
+const sum=(l,f)=>l.reduce((t,x)=>t+f(x),0);
+const by=k=>Object.entries(D.reduce((g,x)=>(g[x[k]]=(g[x[k]]||0)+x.cur,g),{})).sort((a,b)=>b[1]-a[1]);
+const bars=l=>{const m=Math.max(1,...l.map(e=>e[1]));return l.map(([n,v])=>`<div class="r" style="display:block"><div style="display:flex;justify-content:space-between"><span>${esc(n)}</span><b>${rs(v)}</b></div><div class="t" style="width:${Math.max(0,v/m*100)}%"></div></div>`).join('')};
+const dt=d=>d?d.toLocaleDateString('en-IN',{day:'2-digit',month:'short',year:'numeric'}):'-';
+function alerts(){const now=new Date(),o=[];D.forEach(x=>{const n=esc(x.member+', '+x.type+' '+x.inst);if(!x.nom)o.push(n+': nominee missing');if(x.mdate&&x.mdate<now)o.push(n+': matured on '+dt(x.mdate));if(!MKT.test(x.type)&&!x.rate&&x.type!=='Sovereign Gold Bond')o.push(n+': no interest rate, so interest shows as zero')});return o}
+function dash(){const inv=sum(D,x=>x.inv),cur=sum(D,x=>x.cur),now=new Date(),t=by('type'),col=['#0f8a6f','#d99a2b','#4a78c2','#b4543f','#7d62a8','#6b8f3a','#888'];let at=0;const top=t.slice(0,6),rest=sum(t.slice(6),e=>e[1]);if(rest)top.push(['All others',rest]);
+const stops=top.map((e,i)=>`${col[i]} ${at}% ${at+=cur?e[1]/cur*100:0}%`).join();
+const due=D.filter(x=>x.mdate>=now&&x.mdate-now<31536e6).sort((a,b)=>a.mdate-b.mdate);
+const yr=Object.entries(D.filter(x=>x.mdate>=now).reduce((g,x)=>(g[x.mdate.getFullYear()]=(g[x.mdate.getFullYear()]||0)+x.mamt,g),{}));
+return `<div class="k">${[['Current value',cur],['Invested',inv],['Gain / loss',cur-inv],['Interest this FY',sum(D,x=>sum(months(fy),m=>earned(x,...m)))]].map(([a,v])=>`<div><small>${a}</small><b>${rs(v)}</b></div>`).join('')}</div>
+<h2>Allocation</h2><div class="pie" style="background:conic-gradient(${stops})"></div>${top.map((e,i)=>`<div class="r"><span><b style="color:${col[i]}">●</b> ${esc(e[0])}</span><span>${cur?(e[1]/cur*100).toFixed(1):0}%</span></div>`).join('')}
+<h2>By member</h2>${bars(by('member'))}<h2>By type</h2>${bars(t)}<h2>Maturity amount by year</h2>${bars(yr)}
+<h2>Maturing in 12 months</h2>${due.map(x=>`<div class="r"><span>${esc(x.member)}, ${esc(x.type)}<br><small>${dt(x.mdate)}</small></span><b>${rs(x.mamt)}</b></div>`).join('')||'<p>Nothing due.</p>'}
+<h2>Needs attention</h2>${alerts().map(a=>`<div class="r">${a}</div>`).join('')||'<p>All good.</p>'}`}
+function interest(){const mem=[...new Set(D.map(x=>x.member))],ms=months(fy),g=ms.map(m=>mem.map(n=>sum(D.filter(x=>x.member===n),x=>calc(x,...m))));
+const label=m=>m[0].toLocaleDateString('en-IN',{month:'short',year:'2-digit'});
+return `<nav><button data-fy="-1">Previous</button><b style="padding:9px">FY ${fy}-${String(fy+1).slice(2)}</b><button data-fy="1">Next</button><button data-mode>${mode==='Earned'?'Showing earned':'Showing received'}</button></nav>
+<div class="s"><table><tr><th>Month</th>${mem.map(n=>`<th>${esc(n)}</th>`).join('')}<th>Total</th></tr>${ms.map((m,i)=>`<tr><td>${label(m)}</td>${g[i].map(v=>`<td>${rs(v)}</td>`).join('')}<td><b>${rs(sum(g[i],v=>v))}</b></td></tr>`).join('')}<tr><th>Year</th>${mem.map((_,j)=>`<th>${rs(sum(g,r=>r[j]))}</th>`).join('')}<th>${rs(sum(g.flat(),v=>v))}</th></tr></table></div>
+<h2>Month by month</h2>${bars(ms.map((m,i)=>[label(m),sum(g[i],v=>v)]))}<h2>By type this year</h2>${bars([...new Set(D.map(x=>x.type))].map(t=>[t,sum(D.filter(x=>x.type===t),x=>sum(ms,m=>calc(x,...m)))]).filter(e=>e[1]))}
+<p><small>Estimates before tax. PPF, EPF, Sukanya, RD and savings use today's balance. Market-linked investments are excluded.</small></p>`}
+
+const CRC=[...Array(256)].map((_,n)=>{for(let k=0;k<8;k++)n=n&1?0xedb88320^(n>>>1):n>>>1;return n>>>0});
+const crc=u=>{let c=-1;for(const b of u)c=CRC[(c^b)&255]^(c>>>8);return(c^-1)>>>0};
+function zip(files){const out=[],dir=[];let off=0;const hdr=(len,list)=>{const b=new Uint8Array(len),v=new DataView(b.buffer);list.forEach(([p,n,w])=>w===4?v.setUint32(p,n,true):v.setUint16(p,n,true));return b};
+for(const n in files){const f=files[n],name=new TextEncoder().encode(n),cs=f.d.length;
+const l=hdr(30,[[0,0x04034b50,4],[4,20],[8,f.m],[14,f.crc,4],[18,cs,4],[22,f.us,4],[26,name.length]]);
+dir.push(hdr(46,[[0,0x02014b50,4],[4,20],[6,20],[10,f.m],[16,f.crc,4],[20,cs,4],[24,f.us,4],[28,name.length],[42,off,4]]),name);
+out.push(l,name,f.d);off+=30+name.length+cs}
+const size=dir.reduce((t,a)=>t+a.length,0),count=Object.keys(files).length;
+return new Blob([...out,...dir,hdr(22,[[0,0x06054b50,4],[8,count],[10,count],[12,size,4],[16,off,4]])]).arrayBuffer()}
+const colNo=c=>[...c].reduce((t,ch)=>t*26+ch.charCodeAt(0)-64,0);
+async function patch(rowNo,values){const get=await unzip(SRC),files=get.files,doc=await get(META.path),ns=doc.documentElement.namespaceURI,el=n=>doc.createElementNS(ns,n),data=tags(doc,'sheetData')[0];
+let row=tags(data,'row').find(r=>+r.getAttribute('r')===rowNo);
+if(!row){row=el('row');row.setAttribute('r',rowNo);data.insertBefore(row,tags(data,'row').find(r=>+r.getAttribute('r')>rowNo)||null)}
+for(const {c,kind} of META.cols){if(!(c in values))continue;let cell=tags(row,'c').find(x=>x.getAttribute('r')===c+rowNo);
+if(!cell){cell=el('c');cell.setAttribute('r',c+rowNo);row.insertBefore(cell,tags(row,'c').find(x=>colNo(x.getAttribute('r').replace(/\d/g,''))>colNo(c))||null)}
+cell.textContent='';cell.removeAttribute('t');const v=values[c];if(v==='')continue;
+if(kind!=='text'&&!isNaN(v)){const e=el('v');e.textContent=v;cell.appendChild(e)}else{cell.setAttribute('t','inlineStr');const is=el('is'),t=el('t');t.textContent=v;is.appendChild(t);cell.appendChild(is)}}
+const put=(n,d)=>{const u=new TextEncoder().encode(new XMLSerializer().serializeToString(d));files[n]={m:0,d:u,us:u.length,crc:crc(u)}};
+put(META.path,doc);
+const wb=await get('xl/workbook.xml');let cp=tags(wb,'calcPr')[0];if(!cp){cp=wb.createElementNS(wb.documentElement.namespaceURI,'calcPr');wb.documentElement.appendChild(cp)}cp.setAttribute('fullCalcOnLoad','1');put('xl/workbook.xml',wb);
+if(files['xl/calcChain.xml']){delete files['xl/calcChain.xml'];for(const n of ['[Content_Types].xml','xl/_rels/workbook.xml.rels']){const d=await get(n);[...d.documentElement.children].filter(e=>/calcChain/.test(e.getAttribute('PartName')||e.getAttribute('Target'))).forEach(e=>e.remove());put(n,d)}}
+SRC=await zip(files);D=await readXlsx(SRC);dirty=true;await persist()}
+async function persist(){if(!K)return;const iv=crypto.getRandomValues(new Uint8Array(12)),d=await crypto.subtle.encrypt({name:'AES-GCM',iv},K,SRC);try{localStorage.setItem(KEY,JSON.stringify({s:b64(SALT),iv:b64(iv),d:b64(d)}))}catch(e){alert('Could not save on this phone. Export your file now.')}}
+const EPOCH=Date.UTC(1899,11,30);
+function form(x){const members=[...new Set(D.map(d=>d.member))],types=[...new Set([...META.types,...D.map(d=>d.type)])];
+$('app').innerHTML=`<h1>${x?'Edit':'Add'} investment</h1>`+META.cols.map(({c,name,kind})=>{let v=x?x.raw[c]:'';
+if(kind==='date'&&v&&!isNaN(v))v=new Date(EPOCH+v*864e5).toISOString().slice(0,10);if(kind==='pct'&&v!=='')v=+(v*100).toFixed(4);
+const list=name==='Member'?members:name==='Type'?types:name.startsWith('Interest Payout')?['Monthly','Quarterly','Half-yearly','Yearly','At maturity']:null;
+return `<p><small>${esc(name)}${kind==='pct'?' (%)':''}</small><br><input style="width:100%" data-c="${c}" type="${kind==='date'?'date':kind==='text'?'text':'number'}" step="any" value="${esc(v)}" ${list?`list="l${c}"`:''}>${list?`<datalist id="l${c}">${list.map(o=>`<option value="${esc(o)}">`).join('')}</datalist>`:''}</p>`}).join('')+`<p><button class="on" id="ok">Save</button> <button id="no">Cancel</button> ${x?'<button id="del">Delete</button>':''}</p><p id="msg" role="alert"></p>`;
+$('no').onclick=render;
+$('ok').onclick=async()=>{const values={};for(const {c,name,kind} of META.cols){const i=document.querySelector(`[data-c="${c}"]`);let v=i.value.trim();
+if((name==='Member'||name==='Type')&&!v)return $('msg').textContent='Enter the member and type.';
+if(v!==''&&kind==='date')v=(Date.parse(v)-EPOCH)/864e5;if(v!==''&&kind==='pct')v=v/100;
+const old=x?x.raw[c]:'';const same=old===''||v===''?String(old)===String(v):kind==='text'?String(old)===v:Math.abs(old-v)<1e-9;if(!same)values[c]=v}
+let n=x?.n;if(!n){const used=new Set(D.map(d=>d.n));n=META.hdr+1;while(used.has(n))n++;META.cols.forEach(({c})=>values[c]??='')}
+await patch(n,values);render()};
+if(x)$('del').onclick=async e=>{if(!e.target.dataset.sure){e.target.dataset.sure=1;e.target.textContent='Tap again to delete';return}await patch(x.n,Object.fromEntries(META.cols.map(({c})=>[c,''])));render()}}
+function exportFile(){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([SRC],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));a.download=`Investments_${new Date().toLocaleDateString('en-CA')}.xlsx`;a.click();dirty=false;setTimeout(()=>URL.revokeObjectURL(a.href),10000)}
+function cards(){return D.filter(x=>(!who||x.member===who)&&(x.type+' '+x.inst).toLowerCase().includes(q)).map(x=>`<details><summary>${esc(x.member)}, ${esc(x.type)}: <b>${rs(x.cur)}</b></summary>${[['Institution',x.inst],['Account',x.acct?'••••'+String(x.acct).slice(-4):'-'],['Invested',rs(x.inv)],['Rate',(x.rate*100).toFixed(2)+'%'],['Start',dt(x.start)],['Maturity',dt(x.mdate)],['Maturity amount',rs(x.mamt)],['Payout',payOf(x)],['Nominee',x.nom||'Missing']].map(([a,v])=>`<div class="r"><small>${a}</small><span>${esc(v)}</span></div>`).join('')}<p><button data-edit="${x.n}">Edit</button></p></details>`).join('')}
+function render(){$('app').innerHTML=`<nav>${['Dashboard','Interest','Holdings'].map(v=>`<button data-v="${v}" class="${v===view?'on':''}">${v}</button>`).join('')}<button data-add>Add</button><button data-export>Export Excel</button><button data-lock>Lock</button></nav>`+(dirty?`<p><small>${K?'Changes are saved on this phone. Export to update your Excel copy.':'Changes are not saved on this phone. Export before you close the app.'}</small></p>`:'')+(view==='Dashboard'?dash():view==='Interest'?interest():`<p><select id="who"><option value="">All members</option>${[...new Set(D.map(x=>x.member))].map(n=>`<option ${n===who?'selected':''}>${esc(n)}</option>`).join('')}</select> <input id="q" placeholder="Search type or bank" value="${esc(q)}"></p><div id="list">${cards()}</div>`);
+document.querySelectorAll('[data-v]').forEach(b=>b.onclick=()=>{view=b.dataset.v;render()});document.querySelectorAll('[data-fy]').forEach(b=>b.onclick=()=>{fy+=+b.dataset.fy;render()});
+const m=document.querySelector('[data-mode]');if(m)m.onclick=()=>{mode=mode==='Earned'?'Received':'Earned';render()};
+if($('who')){$('who').onchange=e=>{who=e.target.value;$('list').innerHTML=cards()};$('q').oninput=e=>{q=e.target.value.toLowerCase();$('list').innerHTML=cards()}}
+document.querySelector('[data-lock]').onclick=e=>{if(dirty&&!K&&!e.target.dataset.sure){e.target.dataset.sure=1;e.target.textContent='Lose changes? Tap again';return}start()};
+document.querySelector('[data-add]').onclick=()=>form();document.querySelector('[data-export]').onclick=exportFile;
+$('app').onclick=e=>{const n=e.target.dataset.edit;if(n)form(D.find(d=>d.n===+n))}}
+const store=()=>{try{return localStorage.getItem(KEY)}catch(e){return null}};
+const b64=u=>{let s='';new Uint8Array(u).forEach(c=>s+=String.fromCharCode(c));return btoa(s)},un=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+async function key(pw,salt){const m=await crypto.subtle.importKey('raw',new TextEncoder().encode(pw),'PBKDF2',false,['deriveKey']);return crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:310000,hash:'SHA-256'},m,{name:'AES-GCM',length:256},false,['encrypt','decrypt'])}
+function start(){D=[];SRC=K=SALT=META=undefined;dirty=false;const n=new Date();fy=n.getFullYear()-(n.getMonth()<3);view='Dashboard';const has=store();
+$('app').innerHTML=`<h1>Family Investments</h1><p>Your Excel file is read on this device only.</p>${has?'<p><input id="pw" type="password" placeholder="Passphrase"> <button id="un">Unlock</button> <button id="rm">Remove saved data</button></p><p>Or load a newer Excel file:</p>':''}<p><input type="file" id="f" accept=".xlsx"></p><p><input id="np" type="password" placeholder="Optional: passphrase to keep data"><br><small>8 or more characters saves an encrypted copy. Leave empty to save nothing.</small></p><p id="msg" role="alert"></p>`;
+const say=t=>$('msg').textContent=t;
+$('f').onchange=async e=>{try{const pw=$('np').value;if(pw&&pw.length<8){e.target.value='';return say('Use 8 or more characters, or leave it empty.')}
+const buf=await e.target.files[0].arrayBuffer();D=await readXlsx(buf);SRC=buf;
+if(pw){SALT=crypto.getRandomValues(new Uint8Array(16));K=await key(pw,SALT);await persist()}render()}catch(x){say(x.message)}};
+if(has){$('un').onclick=async()=>{try{const o=JSON.parse(has),salt=un(o.s),k=await key($('pw').value,salt);SRC=await crypto.subtle.decrypt({name:'AES-GCM',iv:un(o.iv)},k,un(o.d));K=k;SALT=salt;D=await readXlsx(SRC);render()}catch(x){say('That passphrase did not work.')}};$('rm').onclick=()=>{localStorage.removeItem(KEY);start()}}}
+let timer;document.addEventListener('visibilitychange',()=>{clearTimeout(timer);if(document.hidden)timer=setTimeout(()=>{if(K||!dirty)start()},120000);});
+addEventListener('beforeunload',e=>{if(dirty&&!K)e.preventDefault()});
+start();if('serviceWorker'in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js');
+</script></html>
